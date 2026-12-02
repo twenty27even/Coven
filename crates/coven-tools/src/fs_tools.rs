@@ -8,24 +8,71 @@ fn path_arg(args: &serde_json::Value) -> Result<&str> {
     args["path"].as_str().ok_or_else(|| CovenError::Tool("missing 'path'".into()))
 }
 
-fn safe_join(workspace: &std::path::Path, rel: &str) -> Result<std::path::PathBuf> {    let _p = workspace.join(rel);
-    let canon_ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
-    // нормализуем без создания файла: идём по компонентам
+fn safe_join(
+    workspace: &std::path::Path,
+    rel: &str,
+) -> Result<std::path::PathBuf> {
+    use std::path::Component;
+
+    let canon_ws = workspace.canonicalize().map_err(|e| {
+        CovenError::Tool(format!("invalid workspace directory: {e}"))
+    })?;
+
     let mut out = canon_ws.clone();
+
     for comp in std::path::Path::new(rel).components() {
-        use std::path::Component::*;
         match comp {
-            Normal(s) => out.push(s),
-            ParentDir => { out.pop(); }
-            CurDir => {}
-            RootDir | Prefix(_) => {
-                return Err(CovenError::Tool(format!("absolute path not allowed: {rel}")));
+            Component::Normal(s) => out.push(s),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() || !out.starts_with(&canon_ws) {
+                    return Err(CovenError::Tool(
+                        format!("path escapes workspace: {rel}")
+                    ));
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(CovenError::Tool(
+                    format!("absolute path not allowed: {rel}")
+                ));
+            }
+        }
+
+        match std::fs::symlink_metadata(&out) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(CovenError::Tool(
+                        format!("symbolic links are not allowed: {rel}")
+                    ));
+                }
+
+                let canonical = out.canonicalize().map_err(|e| {
+                    CovenError::Tool(format!("cannot resolve path: {e}"))
+                })?;
+
+                if !canonical.starts_with(&canon_ws) {
+                    return Err(CovenError::Tool(
+                        format!("path escapes workspace: {rel}")
+                    ));
+                }
+
+                out = canonical;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(CovenError::Tool(
+                    format!("cannot inspect path: {e}")
+                ));
             }
         }
     }
+
     if !out.starts_with(&canon_ws) {
-        return Err(CovenError::Tool(format!("path escapes workspace: {rel}")));
+        return Err(CovenError::Tool(
+            format!("path escapes workspace: {rel}")
+        ));
     }
+
     Ok(out)
 }
 
@@ -137,14 +184,16 @@ async fn list_dir(
     if depth > 10 { return Ok(()); }
     let mut rd = tokio::fs::read_dir(dir).await?;
     while let Some(e) = rd.next_entry().await? {
-        let meta = e.metadata().await?;
+        let meta = tokio::fs::symlink_metadata(e.path()).await?;
+        let is_symlink = meta.file_type().is_symlink();
         let rel = e.path().strip_prefix(root).unwrap_or(&e.path()).display().to_string();
         out.push(serde_json::json!({
             "path": rel,
-            "is_dir": meta.is_dir(),
+            "is_dir": meta.is_dir() && !is_symlink,
+            "is_symlink": is_symlink,
             "size": meta.len()
         }));
-        if recursive && meta.is_dir() {
+        if recursive && meta.is_dir() && !is_symlink {
             Box::pin(list_dir(root, &e.path(), recursive, out, depth + 1)).await?;
         }
     }
@@ -186,4 +235,54 @@ pub fn safe_join_public(
     rel: &str,
 ) -> Result<std::path::PathBuf> {
     safe_join(workspace, rel)
+}
+#[cfg(test)]
+mod safe_join_tests {
+    use super::safe_join;
+    use std::path::PathBuf;
+
+    fn test_workspace() -> PathBuf {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let path = std::env::temp_dir()
+            .join(format!("coven-safe-join-{}-{id}", std::process::id()));
+
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn allows_path_inside_workspace() {
+        let workspace = test_workspace();
+        let result = safe_join(&workspace, "nested/file.txt");
+
+        assert!(result.is_ok());
+        assert!(result.unwrap().starts_with(&workspace));
+
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn rejects_parent_directory_escape() {
+        let workspace = test_workspace();
+        let result = safe_join(&workspace, "../outside.txt");
+
+        assert!(result.is_err());
+
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn rejects_absolute_path() {
+        let workspace = test_workspace();
+        let absolute = std::env::temp_dir().to_string_lossy().to_string();
+        let result = safe_join(&workspace, &absolute);
+
+        assert!(result.is_err());
+
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
 }
