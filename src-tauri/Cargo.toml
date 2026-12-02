@@ -1,0 +1,43 @@
+[package]
+name = "coven-app"
+version = "0.1.0"
+description = "Coven — оркестратор ИИ-агентов"
+authors = ["Coven"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "coven_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+async-trait = "0.1"
+reqwest = { version = "0.12", features = ["json"] }
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono", "uuid"] }
+tokio-util = "0.7"
+
+coven-core = { path = "../crates/coven-core" }
+coven-models = { path = "../crates/coven-models" }
+coven-permissions = { path = "../crates/coven-permissions" }
+coven-tools = { path = "../crates/coven-tools" }
+coven-memory = { path = "../crates/coven-memory" }
+coven-graph = { path = "../crates/coven-graph" }
+coven-hotkeys = { path = "../crates/coven-hotkeys" }
+
+[workspace]

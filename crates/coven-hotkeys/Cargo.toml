@@ -1,0 +1,12 @@
+[package]
+name = "coven-hotkeys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+coven-core = { path = "../coven-core" }
+tokio = { workspace = true }
+tokio-util = "0.7"
+tracing = { workspace = true }
+global-hotkey = "0.6"

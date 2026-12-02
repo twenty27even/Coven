@@ -1,0 +1,13 @@
+[package]
+name = "coven-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+coven-core = { path = "../coven-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+anyhow = { workspace = true }
